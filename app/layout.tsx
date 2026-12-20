@@ -2,21 +2,9 @@ import './globals.css';
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Context War: Campus Placement Qualification Agent',
+  title: 'Placement Proof — Decide eligibility. Cite only the records that prove it.',
   description:
-    'A campus placement agent that decides qualification and cites the smallest set of records that proves it.',
-  metadataBase: new URL('http://localhost:3000'),
-  openGraph: {
-    images: [
-      {
-        url: 'https://bolt.new/static/og_default.png',
-      },
-    ],
-  },
-  twitter: {
-    card: 'summary_large_image',
-    images: ['https://bolt.new/static/og_default.png'],
-  },
+    'Placement Proof turns campus placement policy packets into an eligibility decision and the smallest set of records that proves it.',
 };
 
 export default function RootLayout({
@@ -26,7 +14,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body className="font-sans antialiased">{children}</body>
+      <body className="font-sans">{children}</body>
     </html>
   );
 }

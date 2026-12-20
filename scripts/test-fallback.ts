@@ -102,7 +102,6 @@ function reset(mocks: MockResult[]) {
 }
 
 const demoPayload = {
-  caseId: 'fallback-test',
   question: 'Is Asha eligible for the Nexa placement drive?',
   documents: [
     { id: 'D1', text: 'Nexa official placement policy: CGPA >= 7.0.' },
@@ -111,6 +110,27 @@ const demoPayload = {
 };
 
 const emptyExtraction = { rules: [], facts: [], supersessions: [], ignored: [] };
+
+const eligibleExtraction = {
+  rules: [
+    {
+      id: 'R1',
+      docId: 'D1',
+      field: 'cgpa',
+      op: '>=',
+      value: '7.0',
+      unit: 'CGPA',
+      appliesTo: 'Nexa',
+      active: true,
+      note: '',
+    },
+  ],
+  facts: [
+    { docId: 'D3', subject: 'Asha', field: 'cgpa', value: '7.2', unit: 'CGPA', official: true },
+  ],
+  supersessions: [],
+  ignored: [],
+};
 
 function schemaProps(request: CapturedRequest): string[] {
   const schema = request.body?.generationConfig?.responseSchema;
@@ -261,7 +281,7 @@ async function main() {
     check('no documents: no model calls', requests.length === 0);
   }
 
-  // 8. Strict response shape is only {decision, evidence}.
+  // 8. Strict response shape omits case_id when the payload has none.
   {
     reset([
       jsonResponse({
@@ -285,7 +305,7 @@ async function main() {
     ]);
     const result = await runPipeline(demoPayload);
     check(
-      'strict shape: only decision and evidence keys',
+      'strict shape: omits case_id when absent',
       JSON.stringify(Object.keys(result.strict).sort()) === JSON.stringify(['decision', 'evidence']),
     );
     check('strict shape: violated rule -> ineligible', result.strict.decision === 'ineligible');
@@ -348,7 +368,35 @@ async function main() {
     check('non-200 log: request still falls back cleanly', result.strict.decision === 'eligible');
   }
 
-  // 11. The API key never appears in logs.
+  // 11. case_id aliases are accepted and echoed; absent case id is omitted.
+  {
+    const aliases: { key: 'case_id' | 'caseId' | 'id'; value: string }[] = [
+      { key: 'case_id', value: 'snake-1' },
+      { key: 'caseId', value: 'camel-1' },
+      { key: 'id', value: 'plain-1' },
+    ];
+
+    for (const alias of aliases) {
+      reset([jsonResponse(eligibleExtraction)]);
+      const result = await runPipeline({ ...demoPayload, [alias.key]: alias.value });
+      check(
+        `case_id alias ${alias.key}: strict key order`,
+        JSON.stringify(Object.keys(result.strict)) ===
+          JSON.stringify(['case_id', 'decision', 'evidence']),
+      );
+      check(`case_id alias ${alias.key}: echoed`, result.strict.case_id === alias.value);
+      check(`case_id alias ${alias.key}: decision intact`, result.strict.decision === 'eligible');
+    }
+
+    reset([rawText('unauthorized', 401)]);
+    const fallbackResult = await runPipeline({ ...demoPayload, case_id: 'fallback-echo' });
+    check(
+      'case_id alias: echoed on final fallback',
+      fallbackResult.strict.case_id === 'fallback-echo' && fallbackResult.run.usedFallback === true,
+    );
+  }
+
+  // 12. The API key never appears in logs.
   {
     const joined = capturedLogs.join('\n');
     check('logs: API key never logged', !joined.includes(TEST_KEY) && !joined.includes('test-secret-key'));

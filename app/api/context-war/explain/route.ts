@@ -7,8 +7,8 @@ export const maxDuration = 30;
 /**
  * Debug route: returns the full reasoning trace (verdict, pre-pass tags,
  * ignored docs with reasons, supersession chain, pipeline warnings) and the
- * strict answer. The strict route (/api/context-war) returns only
- * decision + evidence.
+ * strict answer. The strict route (/api/context-war) returns only case_id
+ * (when supplied), decision and evidence.
  */
 export async function POST(request: Request) {
   try {

@@ -17,7 +17,7 @@ export async function POST(request: Request) {
     payload = await request.json();
   } catch (err) {
     // No documents can be recovered from an unparseable body; still return
-    // the strict two-key shape with HTTP 200 and log server-side only.
+    // the strict shape (without case_id) with HTTP 200 and log server-side only.
     console.warn(
       'context-war: could not parse request body',
       err instanceof Error ? err.message : err,
@@ -36,11 +36,14 @@ export async function POST(request: Request) {
     );
 
     let docs: { id: string }[] = [];
+    let caseId = '';
     try {
-      docs = normalize(payload).docs;
+      const normalization = normalize(payload);
+      docs = normalization.docs;
+      caseId = normalization.caseId;
     } catch {
       // Keep the empty fallback if even normalization fails.
     }
-    return strictJson(fallbackResponse(docs));
+    return strictJson(fallbackResponse(docs, caseId));
   }
 }

@@ -1,9 +1,11 @@
-# Context War: Campus Placement Qualification Agent
+# Placement Proof: Campus Placement Qualification Agent
 
-A fictional campus placement office agent. Given a question and ~30 short
-records (policies, drafts, student records, corrections, chats), it decides
-whether a student qualifies for a company's placement drive — and cites the
-smallest set of records (max 5) that proves it.
+**Decide eligibility. Cite only the records that prove it.**
+
+A fictional campus placement office agent, built for the Context War challenge.
+Given a question and ~30 short records (policies, drafts, student records,
+corrections, chats), it decides whether a student qualifies for a company's
+placement drive — and cites the smallest set of records (max 5) that proves it.
 
 The point of the game is **context discipline**: every extra or missing cited
 record costs points, so the agent has to know which records actually matter.
@@ -13,10 +15,11 @@ record costs points, so the agent has to know which records actually matter.
 1. You paste a case (question + a packet of short documents) as JSON.
 2. The agent normalizes it, tags records deterministically, makes one Gemini
    extraction call for structured rules/facts, evaluates them deterministically,
-   and returns exactly:
+   and returns strict JSON. The response includes `case_id` when the request
+   sent one (`case_id`, `caseId` or `id`); it is omitted otherwise:
 
    ```json
-   { "decision": "eligible", "evidence": ["D1", "D3"] }
+   { "case_id": "demo-1", "decision": "eligible", "evidence": ["D1", "D3"] }
    ```
 
    `decision` is `eligible`, `ineligible` or `insufficient_info`.
@@ -26,7 +29,8 @@ record costs points, so the agent has to know which records actually matter.
 ```
    external client (strict)                Browser (page)
    POST /api/context-war                   POST /api/context-war/explain
-   returns ONLY {decision, evidence}       returns full trace + strict answer
+   strict JSON only (case_id,             full trace + strict answer
+   decision, evidence)
               │                                       │
               └───────────────────┬───────────────────┘
                                   ▼
@@ -67,11 +71,13 @@ deterministically in `lib/evaluate.ts`:
   old single-call direct-decision prompt (validated as before); if that also
   fails, it returns the documented fallback response.
 
-The strict route returns the two keys and nothing else. The debug explanation
-comes from the separate `/api/context-war/explain` route, which also includes
-the strict answer so the UI can run the pipeline once.
+The strict route returns only `case_id` (when the request supplied a case ID),
+`decision` and `evidence` — nothing else. The debug explanation comes from the
+separate `/api/context-war/explain` route, which also includes the strict answer
+so the UI can run the pipeline once.
 
-Input aliases: case ID can be `caseId`, `case_id` or `id`; document text can be
+Input aliases: case ID can be `caseId`, `case_id` or `id` and is echoed as
+`case_id` when non-empty; document text can be
 `text`, `content`, `body` or `message`; the document list can be `documents`,
 `docs`, `records`, `items` or `context`. JSON-string payloads/documents and
 string documents are parsed too. `question` falls back to top-level
@@ -120,10 +126,10 @@ string documents are parsed too. `question` falls back to top-level
   immediately. A post-check then removes any cited record the pre-pass tagged
   as draft/superseded/chat — unless nothing valid remains.
 - **Final fallback.** If everything fails and documents exist, the API returns
-  `{"decision":"insufficient_info","evidence":[first document id]}` — always
-  HTTP 200, never a 500. If the request has no usable documents or invalid
-  JSON, there is no existing ID to cite: the API returns
-  `{"decision":"insufficient_info","evidence":[]}` and logs the reason
+  `{"decision":"insufficient_info","evidence":[first document id]}` (plus
+  `case_id` when supplied) — always HTTP 200, never a 500. If the request has no
+  usable documents or invalid JSON, there is no existing ID to cite: the API
+  returns `{"decision":"insufficient_info","evidence":[]}` and logs the reason
   server-side only.
 
 The rulebook lives in `prompts.ts`: drafts never count, an official

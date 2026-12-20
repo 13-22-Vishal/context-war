@@ -41,12 +41,18 @@ const MIN_ATTEMPT_MS = 1_000;
 const EXTRACTION_MAX_TOKENS = 4096;
 const DIRECT_MAX_TOKENS = 300;
 
+function withCaseId(caseId: string, strict: StrictResponse): StrictResponse {
+  const id = caseId.trim();
+  if (!id) return { decision: strict.decision, evidence: strict.evidence };
+  return { case_id: id, decision: strict.decision, evidence: strict.evidence };
+}
+
 /** Documented fallback: cite the first existing document ID when one exists. */
-export function fallbackResponse(docs: Pick<Doc, 'id'>[]): StrictResponse {
-  return {
+export function fallbackResponse(docs: Pick<Doc, 'id'>[], caseId = ''): StrictResponse {
+  return withCaseId(caseId, {
     decision: 'insufficient_info',
     evidence: docs.length ? [docs[0].id] : [],
-  };
+  });
 }
 
 function logAttempt(
@@ -139,7 +145,7 @@ export async function runPipeline(payload: unknown): Promise<PipelineResult> {
 
   const finishFallback = (): PipelineResult => {
     run.usedFallback = true;
-    const strict = fallbackResponse(normalization.docs);
+    const strict = fallbackResponse(normalization.docs, normalization.caseId);
     if (!strict.evidence.length) {
       console.warn('context-war: no documents available for fallback evidence');
     }
@@ -203,7 +209,7 @@ export async function runPipeline(payload: unknown): Promise<PipelineResult> {
           'extracted',
         );
         return {
-          strict: evaluation.strict,
+          strict: withCaseId(normalization.caseId, evaluation.strict),
           run,
           normalization,
         };
@@ -284,7 +290,10 @@ export async function runPipeline(payload: unknown): Promise<PipelineResult> {
           'direct_valid',
         );
         return {
-          strict: { decision: clean.decision, evidence: clean.evidence },
+          strict: withCaseId(normalization.caseId, {
+            decision: clean.decision,
+            evidence: clean.evidence,
+          }),
           run,
           normalization,
         };

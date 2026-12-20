@@ -2,6 +2,7 @@ export type Decision = 'eligible' | 'ineligible' | 'insufficient_info';
 
 /** The only shape the strict API route may return. */
 export interface StrictResponse {
+  case_id?: string;
   decision: Decision;
   evidence: string[];
 }

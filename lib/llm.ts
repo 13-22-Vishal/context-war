@@ -173,6 +173,37 @@ function parseJson(text: string): unknown {
   }
 }
 
+function readApiKey(): string {
+  const trimmed = process.env.GEMINI_API_KEY?.trim() ?? '';
+  return trimmed
+    .replace(/[\r\n]+/g, '')
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+}
+
+async function logNon200Response(
+  res: Response,
+  apiKey: string,
+  model: string,
+): Promise<string> {
+  const detail = await res.text().catch(() => '');
+  const preview = detail.slice(0, 300);
+  const safePreview = apiKey ? preview.split(apiKey).join('[redacted]') : preview;
+  console.error(
+    `[context-war] gemini non-200 model=${model} status=${res.status} keyLength=${apiKey.length} keyPrefix=${apiKey.slice(0, 4)} body=${safePreview}`,
+  );
+  return detail;
+}
+
+function geminiHttpError(status: number, model: string, started: number): GeminiError {
+  return geminiError(`Gemini API error ${status}`, {
+    model,
+    status,
+    durationMs: Date.now() - started,
+    kind: 'http',
+  });
+}
+
 /**
  * Single Gemini attempt. Returns parsed JSON (possibly null when the output
  * is malformed) or throws a GeminiError carrying model/status/timing metadata.
@@ -181,7 +212,7 @@ function parseJson(text: string): unknown {
  * config with a 400, the same attempt is retried once without it.
  */
 export async function callGemini(opts: GeminiOptions): Promise<GeminiResult> {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = readApiKey();
   if (!apiKey) {
     throw geminiError('GEMINI_API_KEY is not set', {
       model: opts.model,
@@ -202,9 +233,10 @@ export async function callGemini(opts: GeminiOptions): Promise<GeminiResult> {
     started,
   });
 
-  if (!res.ok && res.status === 400 && includeThinking) {
-    const detail = await res.text().catch(() => '');
-    if (/thinking|unknown name/i.test(detail)) {
+  if (res.status !== 200) {
+    const detail = await logNon200Response(res, apiKey, opts.model);
+
+    if (res.status === 400 && includeThinking && /thinking|unknown name/i.test(detail)) {
       const elapsed = Date.now() - started;
       console.warn(
         `[context-war] model=${opts.model} status=400 duration=${elapsed}ms thinking=unsupported; retrying without thinkingConfig`,
@@ -228,23 +260,13 @@ export async function callGemini(opts: GeminiOptions): Promise<GeminiResult> {
         started,
       });
     } else {
-      throw geminiError('Gemini API error 400', {
-        model: opts.model,
-        status: 400,
-        durationMs: Date.now() - started,
-        kind: 'http',
-      });
+      throw geminiHttpError(res.status, opts.model, started);
     }
   }
 
-  if (!res.ok) {
-    await res.text().catch(() => '');
-    throw geminiError(`Gemini API error ${res.status}`, {
-      model: opts.model,
-      status: res.status,
-      durationMs: Date.now() - started,
-      kind: 'http',
-    });
+  if (res.status !== 200) {
+    await logNon200Response(res, apiKey, opts.model);
+    throw geminiHttpError(res.status, opts.model, started);
   }
 
   let data: unknown;

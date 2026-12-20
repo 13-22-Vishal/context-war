@@ -7,6 +7,7 @@
 import { runPipeline } from '../lib/pipeline';
 import type { PipelineResult } from '../lib/types';
 
+const realError = console.error;
 let failures = 0;
 
 function check(label: string, condition: boolean) {
@@ -14,7 +15,7 @@ function check(label: string, condition: boolean) {
     console.log(`  ok  ${label}`);
   } else {
     failures++;
-    console.error(`  FAIL ${label}`);
+    realError(`  FAIL ${label}`);
   }
 }
 
@@ -26,6 +27,7 @@ process.env.GEMINI_FALLBACK_MODEL = 'fallback-model';
 interface CapturedRequest {
   url: string;
   body: Record<string, any>;
+  headers: Record<string, string>;
 }
 
 type MockResult =
@@ -52,7 +54,11 @@ function geminiEnvelope(text: string) {
 const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input);
   const body = init?.body ? JSON.parse(String(init.body)) : {};
-  requests.push({ url, body });
+  const headers: Record<string, string> = {};
+  new Headers(init?.headers).forEach((value, key) => {
+    headers[key] = value;
+  });
+  requests.push({ url, body, headers });
 
   const next = queue[cursor] ?? rawText('', 500);
   cursor += 1;
@@ -78,10 +84,16 @@ const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
 
 // Capture pipeline logs so we can assert the API key never appears.
 const capturedLogs: string[] = [];
+const capturedErrorLogs: string[] = [];
 const realInfo = console.info;
 const realWarn = console.warn;
 console.info = (...args: unknown[]) => capturedLogs.push(args.map(String).join(' '));
 console.warn = (...args: unknown[]) => capturedLogs.push(args.map(String).join(' '));
+console.error = (...args: unknown[]) => {
+  const line = args.map(String).join(' ');
+  capturedLogs.push(line);
+  capturedErrorLogs.push(line);
+};
 
 function reset(mocks: MockResult[]) {
   requests = [];
@@ -279,7 +291,64 @@ async function main() {
     check('strict shape: violated rule -> ineligible', result.strict.decision === 'ineligible');
   }
 
-  // 9. The API key never appears in logs.
+  // 9. Key normalization, header placement, and endpoint shape.
+  {
+    process.env.GEMINI_API_KEY = `\r\n"  ${TEST_KEY}  "\r\n`;
+    reset([
+      jsonResponse(emptyExtraction),
+      jsonResponse({ decision: 'eligible', evidence: ['D1', 'D3'] }),
+    ]);
+    const result = await runPipeline(demoPayload);
+    check(
+      'key normalization: surrounding quotes and newlines stripped',
+      requests[0].headers['x-goog-api-key'] === TEST_KEY,
+    );
+    check(
+      'key normalization: key sent only in x-goog-api-key header',
+      requests[0].url ===
+        'https://generativelanguage.googleapis.com/v1beta/models/primary-model:generateContent' &&
+        !requests[0].url.includes(TEST_KEY) &&
+        !requests[0].url.includes('key='),
+    );
+    check('key normalization: request still succeeds', result.strict.decision === 'eligible');
+    process.env.GEMINI_API_KEY = TEST_KEY;
+  }
+
+  // 10. Non-200 responses log status, a 300-char body preview, and key
+  //     metadata without exposing the key.
+  {
+    const body = `${'E'.repeat(100)}${TEST_KEY}${'F'.repeat(400)}TAIL_SHOULD_NOT_BE_LOGGED`;
+    const cappedPreview = body.slice(0, 300).split(TEST_KEY).join('[redacted]');
+    const beyondCapped = body.slice(0, 301).split(TEST_KEY).join('[redacted]');
+    const errorsBefore = capturedErrorLogs.length;
+
+    reset([
+      rawText(body, 429),
+      jsonResponse({ decision: 'eligible', evidence: ['D1', 'D3'] }),
+    ]);
+    const result = await runPipeline(demoPayload);
+    const newErrors = capturedErrorLogs.slice(errorsBefore);
+    const log = newErrors.find((line) => line.includes('status=429')) ?? '';
+
+    check('non-200 log: status logged via console.error', !!log);
+    check(
+      'non-200 log: body preview capped at 300 chars',
+      log.includes(cappedPreview) && !log.includes(beyondCapped),
+    );
+    check(
+      'non-200 log: key redacted from body preview',
+      log.includes('[redacted]') && !log.includes(TEST_KEY),
+    );
+    check(
+      'non-200 log: key length and first 4 chars only',
+      log.includes(`keyLength=${TEST_KEY.length}`) &&
+        log.includes(`keyPrefix=${TEST_KEY.slice(0, 4)}`) &&
+        !log.includes('test-secret-key'),
+    );
+    check('non-200 log: request still falls back cleanly', result.strict.decision === 'eligible');
+  }
+
+  // 11. The API key never appears in logs.
   {
     const joined = capturedLogs.join('\n');
     check('logs: API key never logged', !joined.includes(TEST_KEY) && !joined.includes('test-secret-key'));
@@ -289,12 +358,13 @@ async function main() {
 
 main()
   .catch((err) => {
-    console.error(err);
+    realError(err);
     failures += 1;
   })
   .finally(() => {
     console.info = realInfo;
     console.warn = realWarn;
+    console.error = realError;
     console.log(failures === 0 ? '\nAll fallback checks passed.' : `\n${failures} check(s) failed.`);
     process.exit(failures === 0 ? 0 : 1);
   });
